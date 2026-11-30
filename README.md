@@ -88,7 +88,7 @@ Cloning does **not** automatically create a repository under your GitHub account
 
 ~~~bash
 git remote -v
-git remote set-url origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
+git remote set-url origin https://github.com/xiny5300/cpd_practice.git
 git push -u origin main
 ~~~
 
@@ -168,3 +168,36 @@ Persona identity, interests, and behavior guidelines live in **src/personas/001.
 - **Memory seems to work only in the interface:** inspect the requests to `/api/chat` and confirm earlier turns reach the Agent.
 
 Do not publish API keys, personal interview data, or material you do not have permission to distribute.
+
+## Memory Plan
+
+### Goal
+Ella remembers what was said earlier in the same conversation, so she can answer follow-up questions (for example, remembering that my dog is named Cookie). A new conversation starts with no memory of previous conversations.
+
+### Architecture
+- **Storage:** The conversation history is stored in the browser with `sessionStorage`. It stays after a page reload in the same tab and is cleared when the tab is closed.
+- **Format:** Each message is saved with its role (user or Ella) and its text.
+- **Flow:**
+  1. The user sends a new question.
+  2. The browser sends the new question together with the saved history to `/api/chat`.
+  3. The server checks the history, combines it with the new question, and passes it to Ella.
+  4. Ella replies. The browser saves the new question and Ella's reply to the history.
+- **New conversation:** A "New Conversation" button clears the saved history and the chat on screen.
+- **Limit:** Only the most recent 15 rounds are sent to Ella (1 round = 1 user question + 1 Ella reply, so up to 30 messages). The server also enforces this limit.
+- **After reload:** The saved conversation is shown on screen again.
+- **Logging:** The server prints the exact input sent to Ella in the terminal, for development and testing. This may contain personal content, so it is only for local development.
+
+### Changes
+- `public/app.js`: save messages to `sessionStorage`, send history with each request, restore the conversation after reload, and handle the New Conversation button.
+- `public/index.html`: add the New Conversation button.
+- `public/style.css`: style the new button.
+- `src/index.js`: accept history in `/api/chat`, check its format, keep only the latest 15 rounds, build Ella's input from the history and the new question, and log that input.
+- `src/agent.js`: no change.
+
+### Validation
+1. **Two-turn recall:** Say "I have a dog named Cookie." Then ask "What is my dog's name?" Ella answers Cookie.
+2. **Multi-turn context:** After several rounds, ask about a detail from an earlier round. Ella refers to it correctly.
+3. **Reload:** Reload the page. The previous conversation is still on screen, and Ella still remembers Cookie.
+4. **Session isolation:** Press New Conversation and ask "What is my dog's name?" Ella does not know. Then open a new tab, type http://localhost:3000 (do not duplicate the tab), and ask again. Ella does not know.
+5. **Log check:** The terminal shows that the earlier messages are included in the input sent to Ella.
+6. **Regression:** Ask normal questions. Ella still replies in her persona as before.
