@@ -21,6 +21,10 @@ import { run } from "@openai/agents";
 
 // Import both the Persona data and the Agent built from that data.
 import { ellaAgent, persona } from "./agent.js";
+import {
+  createAgentInput,
+  normalizeConversationHistory,
+} from "./conversation.js";
 
 // The backend must have access to the API key before it can call OpenAI.
 // Notice that the key stays on the server and is never sent to the browser.
@@ -71,11 +75,23 @@ app.post("/api/chat", async (req, res) => {
     return res.status(400).json({ error: "Prompt cannot be empty." });
   }
 
+  let history;
   try {
-    // Run the Persona Agent using this one prompt as input.
-    // At this stage the demo is intentionally stateless: each request is
-    // independent and previous interview turns are not sent automatically.
-    const result = await run(ellaAgent, prompt);
+    history = normalizeConversationHistory(
+      req.body?.history === undefined ? [] : req.body.history,
+    );
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+
+  try {
+    const agentInput = createAgentInput(history, prompt);
+
+    if (process.env.NODE_ENV !== "production") {
+      console.log("Input sent to Ella:\n", JSON.stringify(agentInput, null, 2));
+    }
+
+    const result = await run(ellaAgent, agentInput);
 
     // Send only the final text response back to the browser as JSON.
     return res.json({ response: result.finalOutput });

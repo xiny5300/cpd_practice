@@ -195,6 +195,9 @@ Ella remembers what was said earlier in the same conversation, so she can answer
 - `src/agent.js`: no change.
 
 ### Validation
+
+Run the automated conversation-history checks with `npm test`.
+
 1. **Two-turn recall:** Say "I have a dog named Cookie." Then ask "What is my dog's name?" Ella answers Cookie.
 2. **Multi-turn context:** After several rounds, ask about a detail from an earlier round. Ella refers to it correctly.
 3. **Reload:** Reload the page. The previous conversation is still on screen, and Ella still remembers Cookie.

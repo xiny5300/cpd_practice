@@ -11,6 +11,7 @@
 const form = document.querySelector("#chatForm");
 const input = document.querySelector("#promptInput");
 const sendButton = document.querySelector("#sendButton");
+const newConversationButton = document.querySelector("#newConversationButton");
 const conversation = document.querySelector("#conversation");
 const portrait = document.querySelector("#personaPortrait");
 const status = document.querySelector("#personaStatus");
@@ -26,6 +27,84 @@ const initialMessage = document.querySelector("#initialMessage");
 // "let" is used because their values will change later.
 let persona = null;
 let personaImage = "";
+let conversationHistory = [];
+let historyWarning = "";
+
+const HISTORY_STORAGE_KEY = "ella-conversation-history";
+const MAX_HISTORY_MESSAGES = 30;
+
+function isValidHistory(history) {
+  return (
+    Array.isArray(history) &&
+    history.length % 2 === 0 &&
+    history.every((message, index) => {
+      const expectedRole = index % 2 === 0 ? "user" : "assistant";
+      return (
+        message &&
+        typeof message === "object" &&
+        !Array.isArray(message) &&
+        message.role === expectedRole &&
+        typeof message.text === "string" &&
+        Boolean(message.text.trim())
+      );
+    })
+  );
+}
+
+function reportHistoryProblem(message, error) {
+  historyWarning = message;
+  console.error(message, error);
+}
+
+function restoreConversationHistory() {
+  let serializedHistory;
+  try {
+    serializedHistory = sessionStorage.getItem(HISTORY_STORAGE_KEY);
+  } catch (error) {
+    reportHistoryProblem("Could not access saved conversation history.", error);
+    return [];
+  }
+
+  if (!serializedHistory) return [];
+
+  let savedHistory;
+  try {
+    savedHistory = JSON.parse(serializedHistory);
+  } catch (error) {
+    reportHistoryProblem("Saved conversation history is invalid.", error);
+    try {
+      sessionStorage.removeItem(HISTORY_STORAGE_KEY);
+    } catch (clearError) {
+      console.error("Could not clear invalid conversation history.", clearError);
+    }
+    return [];
+  }
+
+  if (!isValidHistory(savedHistory)) {
+    const error = new Error("Saved messages are not complete user/Ella rounds.");
+    reportHistoryProblem("Saved conversation history is invalid.", error);
+    try {
+      sessionStorage.removeItem(HISTORY_STORAGE_KEY);
+    } catch (clearError) {
+      console.error("Could not clear invalid conversation history.", clearError);
+    }
+    return [];
+  }
+
+  return savedHistory;
+}
+
+function saveConversationHistory() {
+  try {
+    sessionStorage.setItem(
+      HISTORY_STORAGE_KEY,
+      JSON.stringify(conversationHistory),
+    );
+    historyWarning = "";
+  } catch (error) {
+    reportHistoryProblem("This conversation could not be saved in this tab.", error);
+  }
+}
 
 // Move the conversation window to the newest message.
 function scrollToLatest() {
@@ -81,11 +160,46 @@ function setThinking(isThinking) {
   status.classList.toggle("is-thinking", isThinking);
   statusText.textContent = isThinking
     ? `${persona?.name || "Persona"} is thinking...`
-    : "Ready to chat";
+    : historyWarning || "Ready to chat";
 
   // Disable input while one request is being processed.
   input.disabled = isThinking;
   sendButton.disabled = isThinking;
+  newConversationButton.disabled = isThinking;
+}
+
+function renderRestoredHistory() {
+  if (conversationHistory.length === 0) return;
+
+  conversation.replaceChildren();
+  for (const message of conversationHistory) {
+    createMessage({
+      author: message.role === "user" ? "You" : persona.name,
+      text: message.text,
+      type: message.role === "user" ? "user" : "persona",
+    });
+  }
+}
+
+function startNewConversation() {
+  try {
+    sessionStorage.removeItem(HISTORY_STORAGE_KEY);
+  } catch (error) {
+    reportHistoryProblem("Could not clear the saved conversation.", error);
+    statusText.textContent = historyWarning;
+    return;
+  }
+
+  conversationHistory = [];
+  historyWarning = "";
+  conversation.replaceChildren();
+  createMessage({
+    author: persona.name,
+    text: `Hi, I’m ${persona.name}. Nice to meet you. What would you like to ask me?`,
+    type: "persona",
+  });
+  statusText.textContent = "Ready to chat";
+  input.focus();
 }
 
 // Load the public Persona profile from our own Express server.
@@ -112,11 +226,13 @@ async function loadPersona() {
   initialAvatar.src = personaImage;
   initialAuthor.textContent = persona.name;
   initialMessage.textContent = `Hi, I’m ${persona.name}. Nice to meet you. What would you like to ask me?`;
+  renderRestoredHistory();
 
   input.placeholder = `Ask ${persona.name} something...`;
-  statusText.textContent = "Ready to chat";
+  statusText.textContent = historyWarning || "Ready to chat";
   input.disabled = false;
   sendButton.disabled = false;
+  newConversationButton.disabled = false;
   input.focus();
 }
 
@@ -150,7 +266,10 @@ async function submitPrompt() {
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({
+        prompt,
+        history: conversationHistory.slice(-MAX_HISTORY_MESSAGES),
+      }),
     });
 
     const data = await response.json();
@@ -162,6 +281,12 @@ async function submitPrompt() {
     // Replace the temporary Thinking message with the real Agent response.
     thinkingMessage.bubble.classList.remove("thinking-bubble");
     thinkingMessage.bubble.textContent = data.response;
+
+    conversationHistory.push(
+      { role: "user", text: prompt },
+      { role: "assistant", text: data.response },
+    );
+    saveConversationHistory();
   } catch (error) {
     // Network errors and server errors are both handled here.
     thinkingMessage.bubble.classList.remove("thinking-bubble");
@@ -180,6 +305,8 @@ form.addEventListener("submit", (event) => {
   submitPrompt();
 });
 
+newConversationButton.addEventListener("click", startNewConversation);
+
 // Resize the textarea whenever its content changes.
 input.addEventListener("input", resizeInput);
 
@@ -194,6 +321,8 @@ input.addEventListener("keydown", (event) => {
 // The interface starts disabled because Persona data has not loaded yet.
 input.disabled = true;
 sendButton.disabled = true;
+newConversationButton.disabled = true;
+conversationHistory = restoreConversationHistory();
 
 // Start loading Persona data as soon as this script runs.
 // If loading fails, show the error in the interface instead of crashing silently.
